@@ -183,7 +183,7 @@ type Mutation {
   setViewing(boardId: ID!, cardId: ID): Boolean!
 }
 
-# every event carries origin = the session that caused it; a client ignores its own events (its mutation result already applied them)
+# every event carries origin = the session that caused it; clients apply their own too (D-031: it may come from another tab)
 type CardCreated { origin: ID!, card: Card! }
 type CardUpdated { origin: ID!, card: Card! }
 type CardMoved   { origin: ID!, cards: [Card!]! }
@@ -323,6 +323,19 @@ Each task is one commit (or two). "Done when" is the verification, executed, not
   *Done when* the four fields set in one browser appear on the row and in the panel of a second
   browser within the socket's normal latency, survive a reload via the card's permalink, and the
   full Postgres integration suite (including 6 new cases) plus `pnpm lint`/`typecheck`/`test` pass.
+
+### Sync hardening and UX pass (2026-12-25)
+Each bug was reproduced in a browser on the old code before it was fixed.
+- [x] T13.1 Server: presence per subscription, unknown errors masked as INTERNAL, idle Postgres
+      drops survived, hex-only label colours, collision-free creates, `restoreCard`, opId locking.
+- [x] T13.2 Replay: one loop at a time, edits made during the final refetch are sent, every rejoin
+      refetches the board, own events applied. `SyncStore.test.ts` drives the loop by hand.
+- [x] T13.3 Outbox and snapshot in `localStorage`, `public/sw.js` for the app shell.
+- [x] T13.4 UI: panel drafts and clash notice, Undo, Copy link, home screen with recent and demo
+      boards, label filter kept current, touch scrolling, `/` to filter, local-day due dates.
+- [x] T13.5 GitHub Actions: codegen drift, lint, typecheck, tests against Postgres, build.
+  *Done when* the browser scripts pass on the dev server, and on the production bundle with the
+  server process frozen (a sleeping host) and with the network off.
 
 ## 6. Environment
 
