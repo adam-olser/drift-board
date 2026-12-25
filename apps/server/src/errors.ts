@@ -1,3 +1,5 @@
+import type { FastifyBaseLogger } from 'fastify';
+import { GraphQLError } from 'graphql';
 import mercurius from 'mercurius';
 
 // why: mercurius is CommonJS; named ESM imports of its exports fail at runtime.
@@ -41,3 +43,16 @@ export const rateLimited = () =>
     { code: ErrorCode.RateLimited },
     429
   );
+
+/**
+ * A resolver failure without one of our codes (a Postgres error, a bug) is logged and leaves as
+ * INTERNAL. No path means it never reached a resolver: a syntax or validation error, safe to show.
+ */
+export function maskUnknown(error: GraphQLError, log: FastifyBaseLogger): GraphQLError {
+  if (error.extensions['code'] || !error.path) return error;
+  log.error({ err: error.originalError ?? error, path: error.path }, 'unhandled resolver error');
+  return new GraphQLError('Something went wrong on our side.', {
+    path: error.path,
+    extensions: { code: 'INTERNAL' },
+  });
+}

@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import mercurius, { type IResolvers, type MercuriusContext } from 'mercurius';
 import { Kind, type DocumentNode } from 'graphql';
 import type { Resolvers } from './gql/types';
-import { rateLimited } from './errors';
+import { maskUnknown, rateLimited } from './errors';
 import { env } from './env';
 import { pool } from './db';
 import { readSessionId } from './modules/sessions/cookie';
@@ -11,7 +11,7 @@ import { findSession, type SessionRow } from './modules/sessions/sql';
 import { sessionResolvers } from './modules/sessions/resolvers';
 import { boardResolvers } from './modules/boards/resolvers';
 import { cardResolvers } from './modules/cards/resolvers';
-import { onDisconnect, presenceResolvers } from './modules/presence/resolvers';
+import { presenceResolvers } from './modules/presence/resolvers';
 import { bindPubsub } from './modules/events';
 
 /**
@@ -32,8 +32,8 @@ export interface Context {
   /** Absent over the socket; only the HTTP-only session mutations touch it. */
   reply: FastifyReply;
   session: SessionRow | null;
-  /** Socket connections only: shared by every operation on the connection and by onDisconnect. */
-  conn?: { boardId: string | null };
+  /** Socket connections only: one object per connection, shared by every operation on it. */
+  conn?: object;
 }
 
 async function buildContext(request: FastifyRequest, reply: FastifyReply): Promise<Context> {
@@ -45,7 +45,7 @@ async function buildContext(request: FastifyRequest, reply: FastifyReply): Promi
 /** The socket context is resolved once per connection, from the cookie on the upgrade request. */
 async function buildSocketContext(_socket: unknown, request: FastifyRequest) {
   const ctx = await buildContext(request, undefined as unknown as FastifyReply);
-  return { ...ctx, conn: { boardId: null } };
+  return { ...ctx, conn: {} };
 }
 
 declare module 'mercurius' {
@@ -94,9 +94,15 @@ export async function registerGraphql(app: FastifyInstance): Promise<void> {
     // assignable; `satisfies Resolvers` above did the real checking.
     resolvers: resolvers as IResolvers,
     graphiql: !env.isProduction,
+    // Runs for HTTP and the socket alike.
+    errorFormatter: (execution, ctx) =>
+      mercurius.defaultErrorFormatter(
+        { ...execution, errors: (execution.errors ?? []).map(e => maskUnknown(e, app.log)) },
+        ctx
+      ),
     context: buildContext,
     // T4.1: queries and mutations ride the socket too; only session ops stay on HTTP.
-    subscription: { fullWsTransport: true, context: buildSocketContext, onDisconnect },
+    subscription: { fullWsTransport: true, context: buildSocketContext },
   });
   bindPubsub(app);
 
