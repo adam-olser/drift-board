@@ -3,7 +3,8 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCorners,
   pointerWithin,
   useSensor,
@@ -26,7 +27,7 @@ export type BoardData = NonNullable<BoardQuery['board']>;
 interface Props {
   board: BoardData;
   /** Called with the planned placement when a drag ends somewhere meaningful. */
-  onMove: (cardId: string, plan: MovePlan) => void;
+  onMove: (card: CardFieldsFragment, plan: MovePlan) => void;
   onCreate: (columnId: string, title: string) => void;
   onRename: (card: CardFieldsFragment, title: string) => void;
   onDelete: (card: CardFieldsFragment) => void;
@@ -69,15 +70,19 @@ function toDropTarget(overId: string): DropTarget {
 }
 
 const LONG_PRESS_MS = 500;
+/** A resting finger still wobbles; only this much travel means it was not a press. */
+const PRESS_SLOP_PX = 10;
 
 export function Board({ board, onMove, onCreate, onRename, onDelete, onOpen, visibleIds }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const phone = usePhone();
   const [tab, setTab] = useState<string | null>(null);
   const [sheetId, setSheetId] = useState<string | null>(null);
-  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const touch = useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } });
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    phone ? null : touch, // on the phone layout press-and-hold is the move sheet (D-024)
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
@@ -86,7 +91,8 @@ export function Board({ board, onMove, onCreate, onRename, onDelete, onOpen, vis
     setActiveId(null);
     if (!over) return;
     const plan = planMove(board.cards, String(active.id), toDropTarget(String(over.id)));
-    if (plan) onMove(String(active.id), plan);
+    const card = board.cards.find(c => c.id === active.id);
+    if (plan && card) onMove(card, plan);
   };
 
   const grouped = cardsByColumn(board.cards);
@@ -98,26 +104,36 @@ export function Board({ board, onMove, onCreate, onRename, onDelete, onOpen, vis
   const sheetCard = sheetId ? board.cards.find(c => c.id === sheetId) : undefined;
 
   // Mobile artboard: long-press a card to move it. Event delegation on the board; the row
-  // carries data-card-id. Any movement or release before the timer cancels it.
+  // carries data-card-id. Scrolling away or releasing before the timer cancels it.
   const cancelPress = () => {
-    if (pressTimer.current) clearTimeout(pressTimer.current);
-    pressTimer.current = null;
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const start = press.current;
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > PRESS_SLOP_PX)
+      cancelPress();
   };
   const onPointerDown = (e: React.PointerEvent) => {
     if (!phone) return;
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-card-id]')?.dataset['cardId'];
     if (!id) return;
     cancelPress();
-    pressTimer.current = setTimeout(() => setSheetId(id), LONG_PRESS_MS);
+    press.current = {
+      timer: setTimeout(() => setSheetId(id), LONG_PRESS_MS),
+      x: e.clientX,
+      y: e.clientY,
+    };
   };
-  const moveToTail = (card: CardFieldsFragment, columnId: string) => {
-    const tail = (grouped.get(columnId) ?? []).at(-1);
-    const plan = planMove(
-      board.cards,
-      card.id,
-      tail ? { kind: 'card', id: tail.id } : { kind: 'column', id: columnId }
-    );
-    onMove(card.id, plan ?? { columnId, position: (tail?.position ?? 0) + 1024 });
+  /** The end of another column, or the top of the card's own. */
+  const moveFromSheet = (card: CardFieldsFragment, columnId: string) => {
+    const first = grouped.get(columnId)?.[0];
+    const over: DropTarget =
+      columnId === card.columnId && first
+        ? { kind: 'card', id: first.id }
+        : { kind: 'column', id: columnId };
+    const plan = planMove(board.cards, card.id, over);
+    if (plan) onMove(card, plan);
   };
   return (
     <DndContext
@@ -154,7 +170,7 @@ export function Board({ board, onMove, onCreate, onRename, onDelete, onOpen, vis
         data-phone={phone || undefined}
         onPointerDown={onPointerDown}
         onPointerUp={cancelPress}
-        onPointerMove={cancelPress}
+        onPointerMove={onPointerMove}
         onPointerCancel={cancelPress}
       >
         {shown.map(column => (
@@ -178,7 +194,7 @@ export function Board({ board, onMove, onCreate, onRename, onDelete, onOpen, vis
         <MoveSheet
           card={sheetCard}
           columns={columns}
-          onMove={columnId => moveToTail(sheetCard, columnId)}
+          onMove={columnId => moveFromSheet(sheetCard, columnId)}
           onClose={() => setSheetId(null)}
         />
       ) : null}

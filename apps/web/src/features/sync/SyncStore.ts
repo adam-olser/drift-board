@@ -1,9 +1,12 @@
 import type { ApolloClient, NextLink, Observer, Operation } from '@apollo/client';
 import { makeAutoObservable, observableShallow, runInAction } from 'mobx';
-import { BoardDocument, type PresenceFieldsFragment } from '@/gql/graphql';
+import { restoreOutbox } from '@/apollo/cardOps';
+import type { PresenceFieldsFragment } from '@/gql/graphql';
+import { forgetOp, saveOp } from './outbox';
 import { rebase, type Replayable } from './replay';
 
-export type Connection = 'online' | 'offline' | 'syncing';
+/** `connecting` is the first attempt only: a sleeping host is not the same as being offline. */
+export type Connection = 'connecting' | 'online' | 'offline' | 'syncing';
 
 export interface LogEntry {
   ts: number;
@@ -21,6 +24,8 @@ export interface LogEntry {
 
 /** An operation parked while offline; forwarded by replay() (T6.3). */
 export interface PendingOp extends Replayable {
+  /** Queue order in the outbox. */
+  at: number;
   operation: Operation;
   forward: NextLink;
   observer: Observer<unknown>;
@@ -31,14 +36,32 @@ export interface Toast {
   id: number;
   message: string;
   kind: ToastKind;
+  action?: ToastAction | undefined;
 }
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+/** Good news leaves by itself, long enough to reach Undo; a dropped edit waits to be read. */
+const OK_TOAST_MS = 8000;
+const MAX_TOASTS = 4;
+
+const persist = (entry: PendingOp) =>
+  saveOp({
+    at: entry.at,
+    op: entry.op,
+    variables: { ...entry.operation.variables, baseVersion: entry.baseVersion ?? undefined },
+    // why: Apollo puts the mutation's optimisticResponse in the link context.
+    optimistic: entry.operation.getContext()['optimisticResponse'],
+  });
 
 /**
  * MobX owns the sync engine only (PLAN.md): connection state, log, offline queue, toasts, peers.
  * Domain data stays in Apollo's cache.
  */
 export class SyncStore {
-  connection: Connection = 'offline';
+  connection: Connection = 'connecting';
   log: LogEntry[] = [];
   queue: PendingOp[] = [];
   toasts: Toast[] = [];
@@ -48,7 +71,11 @@ export class SyncStore {
   replayProgress: { done: number; total: number } | null = null;
   /** graphql-ws ping → pong round trip, for the header pill. */
   latencyMs: number | null = null;
-  offlineSince: number | null = null;
+  /** When the socket was last lost, or when the page started connecting. */
+  offlineSince: number | null = Date.now();
+  /** The board whose subscription is live on this connection; null after a drop or on leaving. */
+  joined: string | null = null;
+  private replaying = false;
   private pingSentAt = 0;
   private client: ApolloClient<unknown> | null = null;
   private nextToast = 1;
@@ -59,14 +86,19 @@ export class SyncStore {
     makeAutoObservable<this, 'client'>(this, { queue: observableShallow, client: false });
   }
 
-  /** Called once from client.ts, so reconciliation can run a query without a circular import. */
+  /** Hands over the client for the post-replay refetch, and queues what the last page left. */
   attach(client: ApolloClient<unknown>) {
+    if (this.client === client) return; // StrictMode runs the effect twice
     this.client = client;
+    restoreOutbox(client);
+    if (this.connection === 'online') void this.replay();
   }
 
   setConnection(state: Connection) {
-    if (state === 'offline' && this.connection !== 'offline') this.offlineSince = Date.now();
-    if (state !== 'offline') this.offlineSince = null;
+    if (state === 'offline') {
+      this.offlineSince ??= Date.now();
+      this.joined = null;
+    } else this.offlineSince = null;
     this.connection = state;
   }
 
@@ -81,6 +113,16 @@ export class SyncStore {
   setPeers(peers: PresenceFieldsFragment[], me: string | null) {
     this.peers = peers;
     this.me = me;
+  }
+
+  /** The subscription delivered its first event since (re)connecting. */
+  joinedBoard(boardId: string) {
+    this.joined = boardId;
+  }
+
+  leftBoard() {
+    this.joined = null;
+    this.peers = [];
   }
 
   /** Peers other than me looking at this card (T9.1). */
@@ -103,8 +145,10 @@ export class SyncStore {
     return this.log.filter(e => e.cardId === cardId).reverse();
   }
 
-  toast(message: string, kind: ToastKind = 'error') {
-    this.toasts.push({ id: this.nextToast++, message, kind });
+  toast(message: string, kind: ToastKind = 'error', action?: ToastAction) {
+    const id = this.nextToast++;
+    this.toasts = [...this.toasts.slice(1 - MAX_TOASTS), { id, message, kind, action }];
+    if (kind === 'ok') setTimeout(() => this.dismissToast(id), OK_TOAST_MS);
   }
 
   dismissToast(id: number) {
@@ -113,6 +157,7 @@ export class SyncStore {
 
   park(entry: PendingOp) {
     this.queue.push(entry);
+    persist(entry);
   }
 
   /** Cards with a parked op, for the dashed row style (T6.4). */
@@ -121,55 +166,67 @@ export class SyncStore {
   }
 
   /**
-   * On reconnect: forward the parked ops one at a time, rebasing baseVersion from each result,
-   * then refetch the board. A rejected op has already errored its observer (layer dropped,
-   * toast shown). If the socket closes mid-way, stop and leave the rest parked.
+   * On every (re)connect: forward the parked ops one at a time, rebasing baseVersion from each
+   * result, then refetch. A rejected op has already errored its observer (layer dropped, toast
+   * shown). Exactly one loop runs: if the socket drops mid-way, graphql-ws resends the op in flight
+   * itself, so the loop just waits and the next `connected` only updates the state.
    */
   async replay() {
-    if (this.queue.length === 0) {
-      this.setConnection('online');
+    if (this.replaying || this.queue.length === 0) {
+      this.setConnection(this.replaying ? 'syncing' : 'online');
       return;
     }
-    const total = this.queue.length;
+    this.replaying = true;
+    this.replayProgress = { done: 0, total: this.queue.length };
     this.setConnection('syncing');
-    this.replayProgress = { done: 0, total };
-    while (this.queue.length > 0 && this.connection === 'syncing') {
-      const entry = this.queue[0] as PendingOp;
-      if (entry.baseVersion != null) entry.operation.variables['baseVersion'] = entry.baseVersion;
-      const result = await new Promise<Record<string, unknown> | null>(resolve => {
-        let data: Record<string, unknown> | null = null;
-        entry.forward(entry.operation).subscribe({
-          next: r => {
-            data = (r.data as Record<string, unknown> | null) ?? null;
-            entry.observer.next?.(r);
-          },
-          error: e => {
-            entry.observer.error?.(e);
-            resolve(null);
-          },
-          complete: () => {
-            entry.observer.complete?.();
-            resolve(data);
-          },
-        });
-      });
-      runInAction(() => {
-        this.queue = this.queue.slice(1);
-        const updated = result?.['updateCard'] as { id: string; version: number } | undefined;
-        if (updated)
-          this.queue = rebase(this.queue, { cardId: updated.id, version: updated.version });
-        if (this.replayProgress) this.replayProgress.done += 1;
-      });
-    }
-    if (this.connection !== 'syncing') return; // went offline mid-replay
-    await this.client?.refetchQueries({ include: [BoardDocument] });
+    // The outer loop is for edits made during the refetch: still "syncing", so they parked.
+    do {
+      while (this.queue.length > 0) await this.sendHead();
+      // allSettled: a failed refetch must not leave the store syncing forever.
+      await Promise.allSettled([this.client?.refetchQueries({ include: 'active' })]);
+    } while (this.queue.length > 0);
     runInAction(() => {
+      const sent = this.replayProgress?.done ?? 0;
+      this.replaying = false;
       this.replayProgress = null;
+      if (this.connection !== 'syncing') return; // dropped again; the next connect takes over
       this.connection = 'online';
-      this.toast(
-        `Back online — ${total} queued ${total === 1 ? 'change' : 'changes'} synced`,
-        'ok'
-      );
+      this.toast(`Back online — ${sent} queued ${sent === 1 ? 'change' : 'changes'} synced`, 'ok');
+    });
+  }
+
+  private async sendHead() {
+    const entry = this.queue[0] as PendingOp;
+    if (entry.baseVersion != null) entry.operation.variables['baseVersion'] = entry.baseVersion;
+    const result = await new Promise<Record<string, unknown> | null>(resolve => {
+      let data: Record<string, unknown> | null = null;
+      entry.forward(entry.operation).subscribe({
+        next: r => {
+          data = (r.data as Record<string, unknown> | null) ?? null;
+          entry.observer.next?.(r);
+        },
+        error: e => {
+          entry.observer.error?.(e);
+          resolve(null);
+        },
+        complete: () => {
+          entry.observer.complete?.();
+          resolve(data);
+        },
+      });
+    });
+    runInAction(() => {
+      this.queue = this.queue.filter(e => e !== entry);
+      forgetOp(entry.operation.variables);
+      const updated = result?.['updateCard'] as { id: string; version: number } | undefined;
+      if (updated) {
+        this.queue = rebase(this.queue, { cardId: updated.id, version: updated.version });
+        this.queue.forEach(persist); // the new baseVersions must survive a reload too
+      }
+      if (this.replayProgress) {
+        this.replayProgress.done += 1;
+        this.replayProgress.total = this.replayProgress.done + this.queue.length;
+      }
     });
   }
 }

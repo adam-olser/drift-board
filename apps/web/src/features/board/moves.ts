@@ -58,8 +58,11 @@ export function planMove(
     return null; // already sits between these neighbours
   }
 
+  // why: two cards can share a position (both moved into one slot at once) and there is no
+  // midpoint between equals. Join the tie: the server sees the missing gap and reindexes.
+  const tied = prev && next && prev.position >= next.position;
   return {
     columnId: targetColumnId,
-    position: between(prev?.position ?? null, next?.position ?? null),
+    position: tied ? prev.position : between(prev?.position ?? null, next?.position ?? null),
   };
 }

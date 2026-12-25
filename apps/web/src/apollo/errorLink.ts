@@ -29,6 +29,9 @@ export const errorLink = onError(({ graphQLErrors, operation }) => {
         `“${current?.title ?? 'This card'}” was changed by ${who} — your edit was reverted.`,
         'queued'
       );
+    } else if (operation.variables['opId']) {
+      // Any other rejection also rolls the edit back, so it must not happen silently.
+      syncStore.toast(`That change was not saved: ${error.message}`, 'error');
     }
   }
 });

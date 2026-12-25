@@ -1,10 +1,13 @@
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import type { CardFieldsFragment, ColumnFieldsFragment, Priority } from '@/gql/graphql';
 import { initials } from '@/features/sync/initials';
 import { hhmmss, OP_LABEL, statusText } from '@/features/sync/SyncLog';
 import { syncStore } from '@/features/sync/SyncStore';
+import { MOD } from '@/platform';
 import { navigate } from '@/router';
+import { changedFields, clashes, typeInto, type Draft } from './draft';
+import { isOverdue } from './due';
 import type { CardEdit } from './useBoard';
 import styles from './CardPanel.module.css';
 
@@ -14,11 +17,7 @@ interface BoardLabel {
   color: string;
 }
 
-interface Peer {
-  sessionId: string;
-  name: string;
-  color: string;
-}
+type Peer = CardFieldsFragment['updatedBy'];
 
 interface Props {
   card: CardFieldsFragment;
@@ -32,7 +31,8 @@ interface Props {
   fullHref: string;
   boardHref: string;
   onClose: () => void;
-  onSave: (fields: CardEdit) => void;
+  /** Resolves to undefined when the server rejected the edit. */
+  onSave: (fields: CardEdit) => Promise<unknown>;
   onMove: (columnId: string) => void;
   onDelete: () => void;
   onAddLabel: (name: string, color: string) => void;
@@ -49,12 +49,13 @@ const PRIORITY_LABEL: Record<string, string> = {
 /** Fixed swatches so a picked label colour still reads against both themes. */
 const LABEL_COLORS = ['#8fb8ff', '#b7f26a', '#ffb86b', '#ff7b72', '#c9a4ff', '#7fe3d2'];
 
-export function isOverdue(dueDate: string | null | undefined): boolean {
-  if (!dueDate) return false;
-  return dueDate < new Date().toISOString().slice(0, 10);
-}
+// Unsaved text outlives the panel, as rename drafts outlive the row (D-022): Escape is easy to hit.
+const drafts = new Map<string, Draft>();
 
-/** T7.4 + card detail fields: slide-in per CardDetail artboard. ⌘↵ saves with the cached baseVersion. */
+/**
+ * T7.4 + card detail fields: slide-in per CardDetail artboard. ⌘↵ saves with the cached baseVersion.
+ * Render with key={card.id}: the draft state belongs to one card.
+ */
 export const CardPanel = observer(function CardPanel({
   card,
   columns,
@@ -70,24 +71,34 @@ export const CardPanel = observer(function CardPanel({
   onAddLabel,
   onRemoveLabel,
 }: Props) {
-  const [title, setTitle] = useState(card.title);
-  const [description, setDescription] = useState(card.description);
+  const [draft, setDraftState] = useState<Draft>(() => drafts.get(card.id) ?? {});
+  const setDraft = (next: Draft) => {
+    drafts.set(card.id, next);
+    setDraftState(next);
+  };
+  const title = draft.title?.value ?? card.title;
+  const description = draft.description?.value ?? card.description;
+  const changes = changedFields(draft, card);
+  const dirty = Object.keys(changes).length > 0;
   const [labelPicker, setLabelPicker] = useState(false);
   const [labelName, setLabelName] = useState('');
   const [labelColor, setLabelColor] = useState(LABEL_COLORS[0] ?? '#8fb8ff');
-  useEffect(() => {
-    setTitle(card.title);
-    setDescription(card.description);
-  }, [card.id, card.version, card.title, card.description]);
 
   const save = () => {
-    const t = title.trim();
-    if (!t) return;
-    if (t !== card.title || description !== card.description) onSave({ title: t, description });
+    if (!title.trim()) return;
+    drafts.delete(card.id);
+    if (dirty) {
+      // Rejected (somebody saved first): keep the text, so reopening the card shows it again.
+      void onSave(changes).then(saved => saved ?? drafts.set(card.id, draft));
+    }
+    onClose();
+  };
+  const discard = () => {
+    drafts.delete(card.id);
     onClose();
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && e.metaKey) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       save();
     }
@@ -123,7 +134,10 @@ export const CardPanel = observer(function CardPanel({
           ))}
         </div>
         <div className={styles.topRight}>
-          <span className={styles.pill}>⌘ ↵ save</span>
+          <span className={styles.pill} data-tone={dirty ? 'queued' : undefined}>
+            {dirty ? 'unsaved · ' : ''}
+            {MOD} ↵ save
+          </span>
           {full ? (
             <a
               className={styles.pill}
@@ -163,12 +177,27 @@ export const CardPanel = observer(function CardPanel({
         </div>
       </div>
       <div className={styles.body}>
+        {clashes(draft, card).map(field => (
+          <div key={field} className={styles.clash} role="status">
+            <span>
+              {card.updatedBy.name} changed the {field} while you were typing. Saving replaces it
+              with yours. Theirs: <q>{card[field] || 'empty'}</q>
+            </span>
+            <button
+              type="button"
+              className={styles.pill}
+              onClick={() => setDraft({ ...draft, [field]: undefined })}
+            >
+              Use theirs
+            </button>
+          </div>
+        ))}
         <label className={styles.field}>
           <span className={styles.k}>Title</span>
           <input
             className={styles.title}
             value={title}
-            onChange={e => setTitle(e.target.value)}
+            onChange={e => setDraft(typeInto(draft, card, 'title', e.target.value))}
             maxLength={200}
             autoFocus
           />
@@ -212,7 +241,7 @@ export const CardPanel = observer(function CardPanel({
                   className={styles.segItem}
                   data-active={p === card.priority || undefined}
                   data-priority={p.toLowerCase()}
-                  onClick={() => p !== card.priority && onSave({ priority: p })}
+                  onClick={() => p !== card.priority && void onSave({ priority: p })}
                 >
                   {PRIORITY_LABEL[p]}
                 </button>
@@ -225,7 +254,7 @@ export const CardPanel = observer(function CardPanel({
               type="date"
               className={`${styles.dateInput} ${overdue ? styles.overdue : ''}`}
               value={card.dueDate ?? ''}
-              onChange={e => onSave({ dueDate: e.target.value || null })}
+              onChange={e => void onSave({ dueDate: e.target.value || null })}
             />
           </label>
         </div>
@@ -237,7 +266,7 @@ export const CardPanel = observer(function CardPanel({
               type="button"
               className={styles.assigneeBtn}
               data-active={!card.assignee || undefined}
-              onClick={() => onSave({ assigneeSessionId: null })}
+              onClick={() => void onSave({ assignee: null })}
             >
               Unassigned
             </button>
@@ -247,7 +276,7 @@ export const CardPanel = observer(function CardPanel({
                 key={p.sessionId}
                 className={styles.assigneeBtn}
                 data-active={card.assignee?.sessionId === p.sessionId || undefined}
-                onClick={() => onSave({ assigneeSessionId: p.sessionId })}
+                onClick={() => void onSave({ assignee: p })}
               >
                 <span className={styles.chip} style={{ background: p.color }}>
                   {initials(p.name)}
@@ -351,7 +380,7 @@ export const CardPanel = observer(function CardPanel({
           <textarea
             className={styles.description}
             value={description}
-            onChange={e => setDescription(e.target.value)}
+            onChange={e => setDraft(typeInto(draft, card, 'description', e.target.value))}
             maxLength={5000}
             placeholder="Notes, links, acceptance criteria… up to 5,000 characters. Line breaks are kept."
           />
@@ -379,9 +408,11 @@ export const CardPanel = observer(function CardPanel({
           Delete card
         </button>
         <div className={styles.actions}>
-          <button type="button" className={styles.secondary} onClick={onClose}>
-            Cancel
-          </button>
+          {dirty ? (
+            <button type="button" className={styles.secondary} onClick={discard}>
+              Discard
+            </button>
+          ) : null}
           <button type="button" className={styles.primary} onClick={save}>
             Save
           </button>

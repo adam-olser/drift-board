@@ -58,10 +58,6 @@
   border-radius: var(--radius);
   font-size: 13px;
 }
-.item:disabled {
-  color: var(--dim);
-}
-
 .here {
   font-family: var(--font-mono);
   font-size: 10.5px;

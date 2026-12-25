@@ -1,11 +1,11 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { observer } from 'mobx-react-lite';
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { initials } from '@/features/sync/initials';
 import { syncStore } from '@/features/sync/SyncStore';
 import type { CardFieldsFragment } from '@/gql/graphql';
-import { isOverdue } from './CardPanel';
+import { formatDue, isOverdue } from './due';
 import styles from './CardRow.module.css';
 
 interface ViewProps {
@@ -84,6 +84,7 @@ export const CardRowView = observer(function CardRowView({
       ) : (
         <span
           className={styles.title}
+          data-title
           onDoubleClick={startEditing}
           title={onRename ? 'Double-click to rename' : undefined}
         >
@@ -115,10 +116,10 @@ export const CardRowView = observer(function CardRowView({
         {card.dueDate ? (
           <span
             className={styles.due}
-            data-overdue={isOverdue(card.dueDate) || undefined}
+            data-overdue={(!done && isOverdue(card.dueDate)) || undefined}
             title={`Due ${card.dueDate}`}
           >
-            {card.dueDate.slice(5)}
+            {formatDue(card.dueDate)}
           </span>
         ) : null}
         {card.assignee && card.assignee.sessionId !== card.updatedBy.sessionId ? (
@@ -147,9 +148,12 @@ interface Props {
   done?: boolean;
   onRename: (title: string) => void;
   onDelete: () => void;
-  /** Click anywhere but the title (which double-clicks to rename) opens the detail panel. */
+  /** A click anywhere opens the detail panel; a double-click on the title renames instead. */
   onOpen: () => void;
 }
+
+/** How long a click on the title waits to see whether it is the first half of a double-click. */
+const DOUBLE_CLICK_MS = 220;
 
 /**
  * Sortable row in a column. While dragging, the source dims and the overlay carries the card.
@@ -159,6 +163,7 @@ export function CardRow({ card, done = false, onRename, onDelete, onOpen }: Prop
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: card.id,
   });
+  const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   return (
     <div
       ref={setNodeRef}
@@ -180,7 +185,10 @@ export function CardRow({ card, done = false, onRename, onDelete, onOpen }: Prop
       }}
       onClick={e => {
         const target = e.target as HTMLElement;
-        if (!target.closest('input') && !target.closest('span[class*="_title_"]')) onOpen();
+        clearTimeout(opening.current);
+        if (target.closest('input') || e.detail > 1) return;
+        if (target.closest('[data-title]')) opening.current = setTimeout(onOpen, DOUBLE_CLICK_MS);
+        else onOpen();
       }}
     >
       <CardRowView card={card} done={done} onRename={onRename} />

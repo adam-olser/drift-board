@@ -24,7 +24,11 @@ const messageOf = (error: ApolloError | undefined): string | undefined => {
  */
 export function useViewer() {
   const client = useApolloClient();
-  const { data, loading } = useQuery(ViewerDocument);
+  // why: a snapshot may hold a session this cookie no longer has, so always check with the server.
+  const { data, loading } = useQuery(ViewerDocument, {
+    fetchPolicy: 'cache-and-network',
+    nextFetchPolicy: 'cache-first',
+  });
   const [start, { loading: starting, error }] = useMutation(StartGuestSessionDocument);
   const [signUp, { loading: signingUp, error: signUpError }] = useMutation(SignUpDocument);
   const [logIn, { loading: loggingIn, error: logInError }] = useMutation(LogInDocument);
@@ -36,9 +40,9 @@ export function useViewer() {
 
   return {
     session: data?.viewer.session ?? null,
-    loading,
+    loading: loading && !data,
     starting,
-    error,
+    startError: messageOf(error),
     busy: signingUp || loggingIn,
     authError: messageOf(signUpError ?? logInError),
     startGuestSession: async (displayName: string) => {

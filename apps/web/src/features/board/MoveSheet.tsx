@@ -9,7 +9,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** Mobile artboard: long-press a card → pick the column it moves to (tail). */
+/** Mobile artboard: long-press a card → the end of another column, or the top of this one. */
 export function MoveSheet({ card, columns, onMove, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -28,14 +28,13 @@ export function MoveSheet({ card, columns, onMove, onClose }: Props) {
           type="button"
           key={c.id}
           className={styles.item}
-          disabled={c.id === card.columnId}
           onClick={() => {
             onMove(c.id);
             onClose();
           }}
         >
           {c.title}
-          {c.id === card.columnId ? <span className={styles.here}>here</span> : null}
+          {c.id === card.columnId ? <span className={styles.here}>to the top</span> : null}
         </button>
       ))}
       <button type="button" className={styles.cancel} onClick={onClose}>

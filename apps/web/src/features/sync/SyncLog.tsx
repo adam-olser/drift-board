@@ -2,6 +2,7 @@ import { useApolloClient } from '@apollo/client';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 import { CardFieldsFragmentDoc } from '@/gql/graphql';
+import { MOD } from '@/platform';
 import { syncStore, type LogEntry } from './SyncStore';
 import styles from './SyncLog.module.css';
 
@@ -10,6 +11,9 @@ export const OP_LABEL: Record<string, string> = {
   UpdateCard: 'card.updated',
   CreateCard: 'card.created',
   DeleteCard: 'card.deleted',
+  RestoreCard: 'card.restored',
+  AddLabel: 'label.added',
+  RemoveLabel: 'label.removed',
 };
 
 export const hhmmss = (ts: number) => new Date(ts).toTimeString().slice(0, 8);
@@ -27,7 +31,7 @@ export const SyncLog = observer(function SyncLog() {
   const client = useApolloClient();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === '.') {
+      if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault();
         setOpen(o => !o);
       }
@@ -67,7 +71,9 @@ export const SyncLog = observer(function SyncLog() {
             <path d="M2 4l4 4 4-4" />
           </svg>
           <span>Sync log</span>
-          <span className={styles.pill}>{entries.length} events</span>
+          <span className={styles.pill}>
+            {entries.length} {entries.length === 1 ? 'event' : 'events'}
+          </span>
           {!open && last ? (
             <span className={styles.last}>
               last · {OP_LABEL[last.op]} {keyOf(last)} · {hhmmss(last.ts)}
@@ -80,7 +86,7 @@ export const SyncLog = observer(function SyncLog() {
               {syncStore.queue.length} queued
             </span>
           ) : null}
-          <span className={`${styles.pill} ${styles.shortcut}`}>⌘ .</span>
+          <span className={`${styles.pill} ${styles.shortcut}`}>{MOD} .</span>
         </span>
       </button>
       {open ? (

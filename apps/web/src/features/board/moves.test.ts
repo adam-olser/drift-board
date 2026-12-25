@@ -63,4 +63,12 @@ describe('planMove', () => {
     expect(planMove(cards, 'zz', { kind: 'column', id: 'A' })).toBeNull();
     expect(planMove(cards, 'a1', { kind: 'card', id: 'zz' })).toBeNull();
   });
+  it('joins two cards that share a position instead of throwing', () => {
+    const tied = [
+      { id: 'x', columnId: 'A', position: 5 },
+      { id: 'y', columnId: 'A', position: 5 },
+      { id: 'z', columnId: 'B', position: 1 },
+    ];
+    expect(planMove(tied, 'z', { kind: 'card', id: 'y' })).toEqual({ columnId: 'A', position: 5 });
+  });
 });

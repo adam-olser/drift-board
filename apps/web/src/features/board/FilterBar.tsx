@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { initials } from '@/features/sync/initials';
 import type { Priority } from '@/gql/graphql';
 import { EMPTY_FILTER, isFilterActive, type BoardFilter } from './filter';
@@ -29,13 +30,27 @@ const PRIORITIES: Priority[] = ['LOW', 'MEDIUM', 'HIGH'] as Priority[];
 /** Text + priority + assignee + label filter over the board's own cards; no server round trip. */
 export function FilterBar({ filter, onChange, peers, boardLabels, matchCount, totalCount }: Props) {
   const active = isFilterActive(filter);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || (e.target as HTMLElement).closest('input, textarea, select, dialog'))
+        return;
+      e.preventDefault();
+      input.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const set = (patch: Partial<BoardFilter>) => onChange({ ...filter, ...patch });
   return (
     <div className={styles.bar} role="search" aria-label="Filter cards">
       <input
+        ref={input}
         className={styles.text}
         type="search"
         placeholder="Filter cards…"
+        title="Press / to filter"
+        aria-keyshortcuts="/"
         value={filter.text}
         onChange={e => set({ text: e.target.value })}
         aria-label="Filter by text"
