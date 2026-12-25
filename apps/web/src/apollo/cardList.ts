@@ -16,28 +16,19 @@ export function appendCard(cache: ApolloCache<unknown>, boardId: string, card: C
   cache.modify({
     id,
     fields: {
-      cards: (existing, { readField }) => {
+      cards: existing => {
         const list = Array.isArray(existing) ? (existing as readonly Reference[]) : [];
-        return list.some(r => readField('id', r) === card.id) ? list : [...list, ref];
+        return list.some(r => r.__ref === ref.__ref) ? list : [...list, ref];
       },
     },
   });
 }
 
-export function removeCard(cache: ApolloCache<unknown>, boardId: string, cardId: string) {
-  const id = boardRef(cache, boardId);
-  const cardRef = cache.identify({ __typename: 'Card', id: cardId });
-  if (id) {
-    cache.modify({
-      id,
-      fields: {
-        cards: (existing, { readField }) => {
-          const list = Array.isArray(existing) ? (existing as readonly Reference[]) : [];
-          return list.filter(r => readField('id', r) !== cardId);
-        },
-      },
-    });
-  }
-  if (cardRef) cache.evict({ id: cardRef });
-  cache.gc();
+/**
+ * Evicting the card is enough: Apollo leaves refs to missing objects out of list reads, and the ref
+ * that stays in Board.cards is what puts the card back in place when the delete is undone.
+ */
+export function removeCard(cache: ApolloCache<unknown>, cardId: string) {
+  const id = cache.identify({ __typename: 'Card', id: cardId });
+  if (id) cache.evict({ id });
 }

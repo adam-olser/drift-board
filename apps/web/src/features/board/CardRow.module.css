@@ -23,8 +23,10 @@
   flex-grow: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .chip {
@@ -46,7 +48,10 @@
 
 .row {
   cursor: grab;
-  touch-action: none;
+  /* A finger scrolls the column; picking a card up takes a press and hold. */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .source {
@@ -60,6 +65,7 @@
 }
 
 .titleInput {
+  user-select: text;
   flex-grow: 1;
   min-width: 0;
   font-size: 13px;

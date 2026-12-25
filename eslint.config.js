@@ -25,6 +25,7 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,
   },
+  { files: ['apps/web/public/sw.js'], languageOptions: { globals: globals.serviceworker } },
   {
     files: ['**/vite.config.ts', '**/codegen.ts', 'eslint.config.js', '**/vitest.config.ts'],
     rules: { 'no-restricted-syntax': 'off' },

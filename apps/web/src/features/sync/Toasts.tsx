@@ -11,6 +11,18 @@ export const Toasts = observer(function Toasts() {
         <div key={t.id} className={styles.toast} style={{ borderLeftColor: `var(--${t.kind})` }}>
           <span className={styles.dot} style={{ background: `var(--${t.kind})` }} />
           {t.message}
+          {t.action ? (
+            <button
+              type="button"
+              className={`${styles.action} ${styles.main}`}
+              onClick={() => {
+                t.action?.run();
+                syncStore.dismissToast(t.id);
+              }}
+            >
+              {t.action.label}
+            </button>
+          ) : null}
           <button
             type="button"
             className={styles.action}

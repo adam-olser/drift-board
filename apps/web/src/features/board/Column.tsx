@@ -38,8 +38,8 @@ export function Column({
     event.preventDefault();
     const trimmed = title.trim();
     if (trimmed) onCreate(trimmed);
-    setTitle('');
-    setAdding(false);
+    else setAdding(false);
+    setTitle(''); // the field stays open for the next one; Escape or an empty Enter closes it
   };
 
   return (

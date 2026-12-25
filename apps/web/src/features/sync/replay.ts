@@ -19,5 +19,3 @@ export function rebase<T extends Replayable>(
       : entry
   );
 }
-
-export const nextToReplay = <T>(queue: readonly T[]): T | undefined => queue[0];

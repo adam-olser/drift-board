@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextToReplay, rebase, type Replayable } from './replay';
+import { rebase, type Replayable } from './replay';
 
 const edit = (cardId: string, baseVersion: number): Replayable => ({
   op: 'UpdateCard',
@@ -25,7 +25,5 @@ describe('replay', () => {
     const q = [edit('a', 1), edit('a', 1), edit('b', 1)];
     const tail = q.slice(1); // head rejected: no rebase runs
     expect(tail).toEqual([edit('a', 1), edit('b', 1)]);
-    expect(nextToReplay(tail)).toEqual(edit('a', 1));
-    expect(nextToReplay([])).toBeUndefined();
   });
 });
