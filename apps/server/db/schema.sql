@@ -82,7 +82,7 @@ create table ops (
   op_id       uuid primary key,
   session_id  uuid not null references sessions(id),
   board_id    uuid not null references boards(id) on delete cascade,
-  type        text not null check (type in ('createCard', 'updateCard', 'moveCard', 'deleteCard', 'addLabel', 'removeLabel')),
+  type        text not null check (type in ('createCard', 'updateCard', 'moveCard', 'deleteCard', 'restoreCard', 'addLabel', 'removeLabel')),
   result      jsonb not null,
   applied_at  timestamptz not null default now()
 );

@@ -134,6 +134,10 @@ type Mutation {
   """
   moveCard(opId: ID!, cardId: ID!, columnId: ID!, position: Float!): [Card!]!
   deleteCard(opId: ID!, cardId: ID!): ID!
+  """
+  Undo for deleteCard; restoring a live card is a no-op.
+  """
+  restoreCard(opId: ID!, cardId: ID!): Card!
 
   # ---- socket, no opId, no ledger row, no Postgres
   setViewing(boardId: ID!, cardId: ID): Boolean!
@@ -146,7 +150,8 @@ type Mutation {
 }
 
 """
-Every event carries origin = the session that caused it; a client ignores its own events.
+Every event carries origin = the session that caused it. Clients apply their own too: the cause may
+be another tab of the same browser, and applying an event twice changes nothing.
 """
 type CardCreated {
   origin: ID!

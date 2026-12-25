@@ -279,6 +279,34 @@ export async function softDeleteCard(db: Queryable, id: string, sessionId: strin
   );
 }
 
+export async function undeleteCard(
+  db: Queryable,
+  id: string,
+  position: number,
+  sessionId: string
+): Promise<void> {
+  await db.query(
+    `update cards set deleted_at = null, position = $2, updated_at = now(), updated_by_session_id = $3
+      where id = $1`,
+    [id, position, sessionId]
+  );
+}
+
+/** Where a card may land: `taken` when a live card already sits within `minGap` of `position`. */
+export async function columnSlot(
+  db: Queryable,
+  columnId: string,
+  position: number,
+  minGap: number
+): Promise<{ taken: boolean; tail: number | null }> {
+  const { rows } = await db.query<{ taken: boolean | null; tail: number | null }>(
+    `select bool_or(abs(position - $2) < $3) as taken, max(position) as tail
+       from cards where column_id = $1 and deleted_at is null`,
+    [columnId, position, minGap]
+  );
+  return { taken: rows[0]?.taken ?? false, tail: rows[0]?.tail ?? null };
+}
+
 export async function sessionBelongsToBoard(
   db: Queryable,
   sessionId: string,
@@ -341,7 +369,18 @@ export async function listBoardLabels(db: Queryable, boardId: string): Promise<L
 // ---- ops ledger
 
 export type OpType =
-  'createCard' | 'updateCard' | 'moveCard' | 'deleteCard' | 'addLabel' | 'removeLabel';
+  | 'createCard'
+  | 'updateCard'
+  | 'moveCard'
+  | 'deleteCard'
+  | 'restoreCard'
+  | 'addLabel'
+  | 'removeLabel';
+
+/** Serialise concurrent sends of one opId, so the second waits and then finds the first's row. */
+export async function lockOp(db: Queryable, opId: string): Promise<void> {
+  await db.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [opId]);
+}
 
 export async function findOpResult(db: Queryable, opId: string): Promise<unknown | undefined> {
   const { rows } = await db.query<{ result: unknown }>('select result from ops where op_id = $1', [
