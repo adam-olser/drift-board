@@ -1,25 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { join, leave, list, setViewing } from './map';
+import * as presence from './map';
 
-const ada = { sessionId: 'a', name: 'Ada', color: '#111' };
-const marek = { sessionId: 'm', name: 'Marek', color: '#222' };
+const seat = (sessionId: string, conn: object = {}): presence.Seat => ({
+  conn,
+  peer: { sessionId, name: sessionId, color: '#fff' },
+});
+const names = (peers: { sessionId: string }[] | null) => peers?.map(p => p.sessionId);
 
 describe('presence map', () => {
-  it('joins, dedupes by session, leaves, and forgets empty boards', () => {
-    expect(join('b1', ada)).toEqual([ada]);
-    expect(join('b1', marek).map(p => p.sessionId)).toEqual(['a', 'm']);
-    expect(join('b1', { ...ada, name: 'Ada2' })).toHaveLength(2);
-    expect(leave('b1', 'a')).toEqual([marek]);
-    expect(leave('b1', 'm')).toEqual([]);
-    expect(list('b1')).toEqual([]);
-    expect(leave('nope', 'a')).toBeNull();
+  it('join adds a peer, leave removes it, a repeated leave is null', () => {
+    const ada = seat('ada');
+    const mk = seat('mk');
+    expect(names(presence.join('b1', ada))).toEqual(['ada']);
+    expect(names(presence.join('b1', mk))).toEqual(['ada', 'mk']);
+    expect(names(presence.leave('b1', ada))).toEqual(['mk']);
+    expect(presence.leave('b1', ada)).toBeNull();
+    expect(names(presence.leave('b1', mk))).toEqual([]);
   });
-  it('setViewing marks a card for a joined session only', () => {
-    join('b2', ada);
-    expect(setViewing('b2', 'a', 'card-1')?.[0]?.viewingCardId).toBe('card-1');
-    expect(setViewing('b2', 'a', null)?.[0]?.viewingCardId).toBeNull();
-    expect(setViewing('b2', 'zz', 'card-1')).toBeNull();
-    leave('b2', 'a');
-    expect(leave('b1', 'a')).toBeNull();
+
+  it('two tabs of one session are one peer, online until the last tab leaves', () => {
+    const tab1 = seat('ada');
+    const tab2 = seat('ada');
+    presence.join('b2', tab1);
+    expect(names(presence.join('b2', tab2))).toEqual(['ada']);
+    expect(names(presence.leave('b2', tab1))).toEqual(['ada']);
+    expect(names(presence.leave('b2', tab2))).toEqual([]);
+  });
+
+  it('setViewing marks only that connection, and an open card beats an idle tab', () => {
+    const conn = {};
+    presence.join('b3', seat('ada'));
+    presence.join('b3', seat('ada', conn));
+    expect(presence.setViewing('b3', conn, 'card-1')?.[0]?.viewingCardId).toBe('card-1');
+    expect(presence.setViewing('b3', conn, null)?.[0]?.viewingCardId).toBeNull();
+    expect(presence.setViewing('b3', {}, 'card-1')).toBeNull();
+    expect(presence.setViewing('nowhere', conn, 'card-1')).toBeNull();
   });
 });
