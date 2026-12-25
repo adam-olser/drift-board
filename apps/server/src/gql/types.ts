@@ -55,7 +55,10 @@ export type Card = {
   version: Scalars['Int']['output'];
 };
 
-/** Every event carries origin = the session that caused it; a client ignores its own events. */
+/**
+ * Every event carries origin = the session that caused it. Clients apply their own too: the cause may
+ * be another tab of the same browser, and applying an event twice changes nothing.
+ */
 export type CardCreated = {
   __typename?: 'CardCreated';
   card: Card;
@@ -106,6 +109,8 @@ export type Mutation = {
   /** Returns every card the move (or a resulting reindex) touched. */
   moveCard: Array<Card>;
   removeLabel: Card;
+  /** Undo for deleteCard; restoring a live card is a no-op. */
+  restoreCard: Card;
   setViewing: Scalars['Boolean']['output'];
   signUp: Session;
   startGuestSession: Session;
@@ -159,6 +164,12 @@ export type MutationMoveCardArgs = {
 export type MutationRemoveLabelArgs = {
   cardId: Scalars['ID']['input'];
   labelId: Scalars['ID']['input'];
+  opId: Scalars['ID']['input'];
+};
+
+
+export type MutationRestoreCardArgs = {
+  cardId: Scalars['ID']['input'];
   opId: Scalars['ID']['input'];
 };
 
@@ -480,6 +491,7 @@ export type MutationResolvers<ContextType = Context, ParentType extends Resolver
   logOut?: Resolver<ResolversTypes['Session'], ParentType, ContextType>;
   moveCard?: Resolver<Array<ResolversTypes['Card']>, ParentType, ContextType, RequireFields<MutationMoveCardArgs, 'cardId' | 'columnId' | 'opId' | 'position'>>;
   removeLabel?: Resolver<ResolversTypes['Card'], ParentType, ContextType, RequireFields<MutationRemoveLabelArgs, 'cardId' | 'labelId' | 'opId'>>;
+  restoreCard?: Resolver<ResolversTypes['Card'], ParentType, ContextType, RequireFields<MutationRestoreCardArgs, 'cardId' | 'opId'>>;
   setViewing?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationSetViewingArgs, 'boardId'>>;
   signUp?: Resolver<ResolversTypes['Session'], ParentType, ContextType, RequireFields<MutationSignUpArgs, 'email' | 'name' | 'password'>>;
   startGuestSession?: Resolver<ResolversTypes['Session'], ParentType, ContextType, RequireFields<MutationStartGuestSessionArgs, 'displayName'>>;

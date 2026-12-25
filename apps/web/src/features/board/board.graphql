@@ -118,6 +118,12 @@ mutation DeleteCard($opId: ID!, $cardId: ID!) {
   deleteCard(opId: $opId, cardId: $cardId)
 }
 
+mutation RestoreCard($opId: ID!, $cardId: ID!) {
+  restoreCard(opId: $opId, cardId: $cardId) {
+    ...CardFields
+  }
+}
+
 fragment PresenceFields on Presence {
   sessionId
   name

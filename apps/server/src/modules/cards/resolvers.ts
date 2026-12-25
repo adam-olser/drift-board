@@ -7,6 +7,7 @@ import * as policy from './policy';
 import { publish } from '../events';
 
 const DUE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 function requireSession(ctx: Context): string {
   if (!ctx.session) throw unauthenticated();
@@ -15,6 +16,13 @@ function requireSession(ctx: Context): string {
 
 function assertDueDate(value: string): string {
   if (!DUE_DATE_RE.test(value)) throw badInput('dueDate must be an ISO date, e.g. "2026-09-30".');
+  return value;
+}
+
+/** why: clients put this straight into a CSS `background`; `url(…)` would call out from every viewer. */
+function assertColor(value: string): string {
+  if (!HEX_COLOR_RE.test(value))
+    throw badInput('Label colour must be a hex colour, e.g. "#8fb8ff".');
   return value;
 }
 
@@ -94,12 +102,27 @@ export const cardResolvers = {
       }
       return applied.result;
     },
+    restoreCard: async (_p, { opId, cardId }, ctx) => {
+      const sessionId = requireSession(ctx);
+      const applied = await withTx(tx =>
+        policy.idempotent(tx, { opId, sessionId, type: 'restoreCard' }, () =>
+          policy.restoreCard(tx, sessionId, { cardId })
+        )
+      );
+      if (applied.changed) {
+        publish(applied.boardId, {
+          boardEvents: { __typename: 'CardCreated', origin: sessionId, card: applied.result },
+        });
+      }
+      return applied.result;
+    },
     addLabel: async (_p, { opId, cardId, name, color }, ctx) => {
       const sessionId = requireSession(ctx);
       const cleanName = assertLength('Label', name, LABEL_NAME_MAX);
+      const cleanColor = assertColor(color);
       const applied = await withTx(tx =>
         policy.idempotent(tx, { opId, sessionId, type: 'addLabel' }, () =>
-          policy.addLabel(tx, sessionId, { cardId, name: cleanName, color })
+          policy.addLabel(tx, sessionId, { cardId, name: cleanName, color: cleanColor })
         )
       );
       if (applied.changed) {

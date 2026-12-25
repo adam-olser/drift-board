@@ -274,6 +274,38 @@ describe.skipIf(!available)('card policy (Postgres)', () => {
     ).toBe('NOT_FOUND');
   });
 
+  it('restoreCard brings a deleted card back unchanged, and is a no-op on a live one', async () => {
+    const id = await cardIdByKey('DB-03');
+    const before = (await findCard(pool, id))!;
+    await tx(t => policy.deleteCard(t, ADA, { cardId: id }));
+    const back = await tx(t => policy.restoreCard(t, MK, { cardId: id }));
+    expect(back).toMatchObject({
+      changed: true,
+      result: { key: 'DB-03', version: before.version },
+    });
+    expect(back.result.position).toBe(before.position);
+    expect((await tx(t => policy.restoreCard(t, MK, { cardId: id }))).changed).toBe(false);
+    expect(await code(tx(t => policy.restoreCard(t, MK, { cardId: randomUUID() })))).toBe(
+      'NOT_FOUND'
+    );
+  });
+
+  it('createCard: concurrent creates at the same proposed position all get their own slot', async () => {
+    const made = await Promise.all(
+      ['a', 'b', 'c'].map(title => tx(t => create(t, DONE, title, 700000)))
+    );
+    expect(new Set(made.map(m => m.result.position)).size).toBe(3);
+  });
+
+  it('idempotent: the same opId sent twice at once applies once and answers both', async () => {
+    const op = { opId: randomUUID(), sessionId: ADA, type: 'createCard' as const };
+    const input = { id: randomUUID(), boardId: BOARD, columnId: TODO, title: 'Race', position: 1 };
+    const send = () => tx(t => policy.idempotent(t, op, () => policy.createCard(t, ADA, input)));
+    const [first, second] = await Promise.all([send(), send()]);
+    expect(first.result).toEqual(second.result);
+    expect([first.changed, second.changed].sort()).toEqual([false, true]);
+  });
+
   it('moveCard reindexes the column when gaps are exhausted and returns every touched card', async () => {
     const anchorA = await tx(t => create(t, DOING, 'anchor A', 50000));
     const anchorB = await tx(t => create(t, DOING, 'anchor B', 51024));
